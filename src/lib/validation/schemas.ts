@@ -11,6 +11,20 @@ export const loginSchema = z.object({
   password: z.string().min(1, "Password is required.").max(200),
 });
 
+export const signupSchema = z.object({
+  full_name: trimmed(2, 80, "Full name"),
+  email: z.string().trim().email("Enter a valid email address.").max(255),
+  password: z.string().min(8, "Password must be at least 8 characters.").max(200),
+});
+
+export const forgotPasswordSchema = z.object({
+  email: z.string().trim().email("Enter a valid email address.").max(255),
+});
+
+export const resetPasswordSchema = z.object({
+  password: z.string().min(8, "Password must be at least 8 characters.").max(200),
+});
+
 export const createTicketSchema = z.object({
   subject: trimmed(5, 100, "Subject"),
   description: trimmed(10, 1000, "Description"),

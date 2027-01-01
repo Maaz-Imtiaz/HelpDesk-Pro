@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import Link from "next/link";
 import { useAuth } from "@/components/shared/AuthProvider";
 import { LifeBuoy, Eye, EyeOff } from "lucide-react";
 
@@ -71,7 +72,12 @@ export default function LoginPage() {
             </label>
 
             <label className="block">
-              <span className="mb-1.5 block text-sm font-medium text-slate-700">Password</span>
+              <span className="mb-1.5 flex items-center justify-between text-sm font-medium text-slate-700">
+                <span>Password</span>
+                <Link href="/forgot-password" className="text-xs font-medium text-blue-600 hover:text-blue-700">
+                  Forgot password?
+                </Link>
+              </span>
               <div className="relative">
                 <input
                   type={showPassword ? "text" : "password"}
@@ -104,7 +110,14 @@ export default function LoginPage() {
             </button>
           </form>
 
-          <div className="mt-6 rounded-lg bg-slate-50 border border-slate-200 px-4 py-3">
+          <p className="mt-5 text-center text-sm text-slate-600">
+            Don&apos;t have an account?{" "}
+            <Link href="/signup" className="font-medium text-blue-600 hover:text-blue-700">
+              Sign up
+            </Link>
+          </p>
+
+          <div className="mt-5 rounded-lg bg-slate-50 border border-slate-200 px-4 py-3">
             <p className="text-xs font-medium text-slate-700">QA training demo</p>
             <p className="mt-1 text-xs text-slate-500">
               This environment uses demo accounts for testing. Ask your instructor for credentials.
