@@ -1,0 +1,642 @@
+openapi: 3.1.0
+info:
+  title: HelpDesk Pro API
+  version: 1.0.0
+  description: |
+    REST API for HelpDesk Pro, an internal IT support ticket management system used for QA training.
+
+    ## Authentication
+    Call `POST /api/v1/auth/login` with email and password, then copy `data.access_token` and click **Authorize** to send `Authorization: Bearer <token>` on protected requests.
+
+    ## Standard response format
+    Success: `{ "success": true, "data": ..., "meta": ... }` (meta optional)
+    Error: `{ "success": false, "error": { "code": "...", "message": "...", "details": [...] } }`
+
+    Validation errors return HTTP 400 with code `VALIDATION_ERROR`.
+    Roles: `Admin`, `Support Agent`, `Employee`.
+    No real credentials or secrets are included in this document.
+servers:
+  - url: /
+    description: Same-origin deployment (local or Vercel)
+tags:
+  - name: Health
+  - name: Authentication
+  - name: Dashboard
+  - name: Tickets
+  - name: Comments & Activity
+  - name: Users
+  - name: Categories
+  - name: Reports
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Paste the access_token from POST /api/v1/auth/login
+  schemas:
+    ApiSuccess:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        data: { description: Endpoint-specific payload }
+        meta: { type: object, description: Optional metadata such as pagination }
+    ApiError:
+      type: object
+      required: [success, error]
+      properties:
+        success: { type: boolean, const: false }
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, example: VALIDATION_ERROR }
+            message: { type: string, example: Subject must be at least 5 characters. }
+            details:
+              type: array
+              items:
+                type: object
+                properties:
+                  path: { type: string }
+                  message: { type: string }
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email, example: admin@helpdeskpro.test }
+        password: { type: string, format: password, example: "HelpDeskPro@2027" }
+    RefreshRequest:
+      type: object
+      required: [refresh_token]
+      properties:
+        refresh_token: { type: string, description: Refresh token returned by login or refresh }
+    Profile:
+      type: object
+      required: [id, full_name, email, role, is_active, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        full_name: { type: string, example: Alex Admin }
+        email: { type: string, format: email }
+        role: { type: string, enum: [Admin, Support Agent, Employee] }
+        is_active: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    SessionPayload:
+      type: object
+      required: [access_token, refresh_token, token_type, user]
+      properties:
+        access_token: { type: string, description: Bearer token for protected endpoints }
+        refresh_token: { type: string }
+        expires_at: { type: [integer, "null"] }
+        expires_in: { type: [integer, "null"] }
+        token_type: { type: string, example: bearer }
+        user: { $ref: "#/components/schemas/Profile" }
+    Category:
+      type: object
+      required: [id, name, is_active, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, example: Hardware }
+        description: { type: [string, "null"] }
+        is_active: { type: boolean }
+        created_by: { type: [string, "null"], format: uuid }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    Ticket:
+      type: object
+      required: [id, ticket_number, display_id, subject, description, category_id, priority, status, created_by, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        ticket_number: { type: integer, example: 1001 }
+        display_id: { type: string, example: HDP-1001 }
+        subject: { type: string, example: Laptop battery draining quickly }
+        description: { type: string }
+        category_id: { type: string, format: uuid }
+        category: { type: [object, "null"], properties: { id: { type: string }, name: { type: string }, is_active: { type: boolean } } }
+        priority: { type: string, enum: [Low, Medium, High, Critical] }
+        status: { type: string, enum: [Open, In Progress, Resolved, Closed] }
+        created_by: { type: string, format: uuid }
+        requester: { type: [object, "null"] }
+        assigned_to: { type: [string, "null"], format: uuid }
+        assignee: { type: [object, "null"] }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        resolved_at: { type: [string, "null"], format: date-time }
+        closed_at: { type: [string, "null"], format: date-time }
+        deleted_at: { type: [string, "null"], format: date-time }
+    CreateTicketRequest:
+      type: object
+      required: [subject, description, category_id, priority]
+      properties:
+        subject: { type: string, minLength: 5, maxLength: 100, example: Laptop battery draining quickly }
+        description: { type: string, minLength: 10, maxLength: 1000, example: Battery drains from full to 20 percent within an hour. }
+        category_id: { type: string, format: uuid }
+        priority: { type: string, enum: [Low, Medium, High, Critical], example: High }
+    UpdateTicketRequest:
+      type: object
+      minProperties: 1
+      properties:
+        subject: { type: string, minLength: 5, maxLength: 100 }
+        description: { type: string, minLength: 10, maxLength: 1000 }
+        category_id: { type: string, format: uuid, description: Admin only }
+        priority: { type: string, enum: [Low, Medium, High, Critical] }
+    StatusChangeRequest:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [Open, In Progress, Resolved, Closed], example: In Progress }
+      description: |
+        Valid transitions: Open -> In Progress; In Progress -> Resolved; Resolved -> Closed; Resolved -> In Progress; Closed -> In Progress.
+    AssignRequest:
+      type: object
+      required: [assigned_to]
+      properties:
+        assigned_to: { type: [string, "null"], format: uuid, description: "Active Support Agent ID, or null to unassign" }
+    Comment:
+      type: object
+      required: [id, ticket_id, author_id, body, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        ticket_id: { type: string, format: uuid }
+        author_id: { type: string, format: uuid }
+        author: { type: [object, "null"] }
+        body: { type: string }
+        created_at: { type: string, format: date-time }
+    CreateCommentRequest:
+      type: object
+      required: [body]
+      properties:
+        body: { type: string, minLength: 1, maxLength: 1000, example: I am investigating the network logs now. }
+    ActivityLog:
+      type: object
+      required: [id, ticket_id, action, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        ticket_id: { type: string, format: uuid }
+        actor_id: { type: [string, "null"], format: uuid }
+        actor: { type: [object, "null"] }
+        action: { type: string, example: ticket_status_changed }
+        old_value: { type: [object, "null"] }
+        new_value: { type: [object, "null"] }
+        created_at: { type: string, format: date-time }
+    CreateUserRequest:
+      type: object
+      required: [full_name, email, role, password]
+      properties:
+        full_name: { type: string, minLength: 2, maxLength: 80, example: Jordan Blake }
+        email: { type: string, format: email, example: jordan.blake@helpdeskpro.test }
+        role: { type: string, enum: [Support Agent, Employee] }
+        password: { type: string, minLength: 8, format: password }
+    UpdateUserRequest:
+      type: object
+      minProperties: 1
+      properties:
+        full_name: { type: string, minLength: 2, maxLength: 80 }
+        role: { type: string, enum: [Admin, Support Agent, Employee] }
+    UserStatusRequest:
+      type: object
+      required: [is_active]
+      properties:
+        is_active: { type: boolean }
+    CreateCategoryRequest:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 40, example: Peripherals }
+        description: { type: string, maxLength: 200, example: Keyboards, mice, and headsets. }
+    UpdateCategoryRequest:
+      type: object
+      minProperties: 1
+      properties:
+        name: { type: string, minLength: 2, maxLength: 40 }
+        description: { type: string, maxLength: 200 }
+        is_active: { type: boolean }
+  responses:
+    Unauthorized:
+      description: Missing, invalid, or expired bearer token
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiError" }
+    Forbidden:
+      description: Authenticated user lacks permission
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiError" }
+    NotFound:
+      description: Resource does not exist or is not visible to caller
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiError" }
+    ValidationError:
+      description: Invalid payload or query parameter
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiError" }
+    Conflict:
+      description: Duplicate email or category name
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiError" }
+security:
+  - bearerAuth: []
+paths:
+  /api/v1/health:
+    get:
+      tags: [Health]
+      summary: API health check
+      security: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccess" }
+              example: { success: true, data: { status: ok, service: "HelpDesk Pro API", version: v1 } }
+  /api/v1/auth/login:
+    post:
+      tags: [Authentication]
+      summary: Sign in with email and password
+      description: Returns session tokens and active user profile. Invalid credentials use a generic error message.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LoginRequest" }
+      responses:
+        "200":
+          description: Authenticated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccess" }
+              example:
+                success: true
+                data:
+                  access_token: "<jwt-access-token>"
+                  refresh_token: "<refresh-token>"
+                  expires_in: 3600
+                  token_type: bearer
+                  user: { id: "00000000-0000-0000-0000-000000000001", full_name: Alex Admin, email: admin@helpdeskpro.test, role: Admin, is_active: true }
+        "400":
+          $ref: "#/components/responses/ValidationError"
+  /api/v1/auth/refresh:
+    post:
+      tags: [Authentication]
+      summary: Refresh an expired access token
+      description: Exchanges a valid refresh token for new session tokens after verifying the profile is still active.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RefreshRequest" }
+      responses:
+        "200":
+          description: Refreshed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccess" }
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/v1/auth/me:
+    get:
+      tags: [Authentication]
+      summary: Get current authenticated user profile and role
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccess" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/v1/dashboard/summary:
+    get:
+      tags: [Dashboard]
+      summary: Role-appropriate dashboard counts, chart data, and recent tickets
+      responses:
+        "200": { description: OK }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/v1/tickets:
+    get:
+      tags: [Tickets]
+      summary: List tickets visible to the current role
+      description: Server-side search, filters, sorting, and pagination. Employees see only their own tickets; Support Agents see only assigned tickets; Admins see all non-deleted tickets.
+      parameters:
+        - { name: search, in: query, schema: { type: string }, description: Ticket display ID (e.g. HDP-1001, 1001) or subject text }
+        - { name: status, in: query, schema: { type: string, enum: [Open, In Progress, Resolved, Closed] } }
+        - { name: priority, in: query, schema: { type: string, enum: [Low, Medium, High, Critical] } }
+        - { name: categoryId, in: query, schema: { type: string, format: uuid } }
+        - { name: assignedTo, in: query, schema: { type: string, format: uuid }, description: Admin only }
+        - { name: dateFrom, in: query, schema: { type: string, format: date-time }, description: Created at >= dateFrom (ISO 8601) }
+        - { name: dateTo, in: query, schema: { type: string, format: date-time }, description: Created at <= dateTo (ISO 8601) }
+        - { name: sortBy, in: query, schema: { type: string, enum: [created_at, updated_at, priority, status], default: created_at } }
+        - { name: sortOrder, in: query, schema: { type: string, enum: [asc, desc], default: desc } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 10 } }
+      responses:
+        "200":
+          description: Paginated ticket list
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiSuccess" }
+              example:
+                success: true
+                data: []
+                meta: { page: 1, limit: 10, total: 20, totalPages: 2 }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [Tickets]
+      summary: Create a ticket for the current user
+      description: Admin or Employee only. Status is forced to Open, created_by is set from the token, assigned_to is null.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateTicketRequest" }
+      responses:
+        "201": { description: Created }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/v1/tickets/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [Tickets]
+      summary: Get ticket details
+      responses:
+        "200": { description: OK }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [Tickets]
+      summary: Update allowed ticket fields
+      description: Admin may edit subject, description, category, priority. Assigned Support Agent may edit subject, description, priority. Employees cannot edit.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateTicketRequest" }
+      responses:
+        "200": { description: OK }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [Tickets]
+      summary: Soft-delete a ticket (Admin only)
+      description: Sets deleted_at; preserves comments and activity history.
+      responses:
+        "200": { description: OK }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/tickets/{id}/status:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    patch:
+      tags: [Tickets]
+      summary: Perform a valid status transition
+      description: Admin or assigned Support Agent only.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/StatusChangeRequest" }
+      responses:
+        "200": { description: OK }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/tickets/{id}/assign:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    patch:
+      tags: [Tickets]
+      summary: Assign, reassign, or unassign a ticket (Admin only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AssignRequest" }
+      responses:
+        "200": { description: OK }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/tickets/{id}/comments:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [Comments & Activity]
+      summary: List comments for a visible ticket (oldest first)
+      responses:
+        "200": { description: OK }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [Comments & Activity]
+      summary: Add a comment
+      description: Allowed only on Open or In Progress tickets by Admin, assigned Agent, or ticket owner (Employee). Resolved/Closed tickets reject comments with 400.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateCommentRequest" }
+      responses:
+        "201": { description: Created }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/tickets/{id}/activity:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [Comments & Activity]
+      summary: Read activity timeline for a visible ticket
+      responses:
+        "200": { description: OK }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/users:
+    get:
+      tags: [Users]
+      summary: List and filter users (Admin only)
+      parameters:
+        - { name: search, in: query, schema: { type: string }, description: Name or email }
+        - { name: role, in: query, schema: { type: string, enum: [Admin, Support Agent, Employee] } }
+        - { name: isActive, in: query, schema: { type: boolean } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 10 } }
+      responses:
+        "200": { description: Paginated user list }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [Users]
+      summary: Create a Support Agent or Employee (Admin only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateUserRequest" }
+      responses:
+        "201": { description: Created }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/v1/users/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    patch:
+      tags: [Users]
+      summary: Update full name and/or role (Admin only)
+      description: An Admin cannot remove their own Admin role.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateUserRequest" }
+      responses:
+        "200": { description: OK }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/users/{id}/status:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    patch:
+      tags: [Users]
+      summary: Activate or deactivate a user (Admin only)
+      description: An Admin cannot deactivate their own account. Inactive users cannot access protected APIs.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UserStatusRequest" }
+      responses:
+        "200": { description: OK }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/categories:
+    get:
+      tags: [Categories]
+      summary: List categories
+      parameters:
+        - { name: search, in: query, schema: { type: string } }
+        - { name: activeOnly, in: query, schema: { type: boolean } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+      responses:
+        "200": { description: OK }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [Categories]
+      summary: Create a category (Admin only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateCategoryRequest" }
+      responses:
+        "201": { description: Created }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/v1/categories/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    patch:
+      tags: [Categories]
+      summary: Update name, description, or active status (Admin only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateCategoryRequest" }
+      responses:
+        "200": { description: OK }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+    delete:
+      tags: [Categories]
+      summary: Deactivate a category (Admin only)
+      description: Soft deactivation only. Existing tickets keep their category.
+      responses:
+        "200": { description: OK }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/reports/summary:
+    get:
+      tags: [Reports]
+      summary: Filtered report aggregates (Admin only)
+      parameters:
+        - { name: dateFrom, in: query, schema: { type: string, format: date-time } }
+        - { name: dateTo, in: query, schema: { type: string, format: date-time } }
+        - { name: status, in: query, schema: { type: string, enum: [Open, In Progress, Resolved, Closed] } }
+        - { name: priority, in: query, schema: { type: string, enum: [Low, Medium, High, Critical] } }
+        - { name: categoryId, in: query, schema: { type: string, format: uuid } }
+        - { name: assignedTo, in: query, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: OK }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/v1/reports/tickets-by-agent:
+    get:
+      tags: [Reports]
+      summary: Ticket counts grouped by agent (Admin only)
+      parameters:
+        - { name: dateFrom, in: query, schema: { type: string, format: date-time } }
+        - { name: dateTo, in: query, schema: { type: string, format: date-time } }
+        - { name: status, in: query, schema: { type: string, enum: [Open, In Progress, Resolved, Closed] } }
+        - { name: priority, in: query, schema: { type: string, enum: [Low, Medium, High, Critical] } }
+        - { name: categoryId, in: query, schema: { type: string, format: uuid } }
+        - { name: assignedTo, in: query, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: OK }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/v1/reports/export.csv:
+    get:
+      tags: [Reports]
+      summary: Export filtered ticket report as CSV (Admin only)
+      description: Uses the same date range and filters as /reports/summary. CSV fields are properly escaped.
+      parameters:
+        - { name: dateFrom, in: query, schema: { type: string, format: date-time } }
+        - { name: dateTo, in: query, schema: { type: string, format: date-time } }
+        - { name: status, in: query, schema: { type: string, enum: [Open, In Progress, Resolved, Closed] } }
+        - { name: priority, in: query, schema: { type: string, enum: [Low, Medium, High, Critical] } }
+        - { name: categoryId, in: query, schema: { type: string, format: uuid } }
+        - { name: assignedTo, in: query, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: CSV file attachment
+          content:
+            text/csv:
+              schema: { type: string }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
