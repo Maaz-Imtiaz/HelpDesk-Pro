@@ -19,6 +19,7 @@ export const signupSchema = z.object({
 
 export const forgotPasswordSchema = z.object({
   email: z.string().trim().email("Enter a valid email address.").max(255),
+  password: z.string().min(8, "Password must be at least 8 characters.").max(200),
 });
 
 export const resetPasswordSchema = z.object({
